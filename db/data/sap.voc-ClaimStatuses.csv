@@ -1,0 +1,5 @@
+code,name,criticality
+"New","신규",0
+"Drafted","초안 작성",2
+"Approved","승인 완료",3
+"Rejected","반려",1
