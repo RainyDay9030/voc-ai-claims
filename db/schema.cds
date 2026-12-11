@@ -91,6 +91,7 @@ entity Manuals : cuid, managed {
     title              : String(100);
     department         : Association to Departments;
     content            : LargeString;
+    isActive           : Boolean default true;                   // false면 RAG 검색 대상에서 제외
     // 임베딩 벡터를 JSON 문자열로 저장 (로컬 SQLite 호환용).
     // HANA Cloud로 옮기면 cds.Vector 타입으로 바꿀 수 있다.
     embedding          : LargeString;

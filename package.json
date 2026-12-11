@@ -12,5 +12,45 @@
   "scripts": {
     "start": "cds-serve"
   },
-  "private": true
+  "private": true,
+  "cds": {
+    "requires": {
+      "auth": {
+        "[development]": {
+          "kind": "mocked",
+          "users": {
+            "agent": {
+              "password": "agent",
+              "roles": [
+                "Agent"
+              ]
+            },
+            "approver": {
+              "password": "approver",
+              "roles": [
+                "Approver"
+              ]
+            },
+            "admin": {
+              "password": "admin",
+              "roles": [
+                "Admin"
+              ]
+            },
+            "*": false
+          }
+        }
+      }
+    },
+    "voc": {
+      "rag": {
+        "topK": 3,
+        "minScore": 0.3
+      },
+      "ai": {
+        "timeoutMs": 30000,
+        "maxRetries": 2
+      }
+    }
+  }
 }
