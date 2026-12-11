@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { maskPersonalData } from '../srv/lib/masking.js'
+import { readFileSync } from 'node:fs'
+import cds from '@sap/cds'
+import { maskPersonalData, validateRule } from '../srv/lib/masking.js'
+
+// 회귀 테스트: 초기 데이터 CSV의 규칙으로 아래 예시가 모두 기대대로 나와야 한다.
+const CSV = new URL('../db/data/sap.voc-MaskingRules.csv', import.meta.url)
+const [header, ...rows] = cds.parse.csv(readFileSync(CSV, 'utf8'))
+const rules = rows.map(row => Object.fromEntries(header.map((name, i) => [name, row[i]])))
+const limits = { ...cds.env.voc.masking, fieldNames: ['customerName'] }
+
+const mask = (text, customerName = null) =>
+  maskPersonalData(text, { rules, fields: { customerName }, timeoutMs: limits.timeoutMs })
 
 // [원문, 기대 결과, 고객명(선택)]
 const MASKED = [
@@ -55,9 +66,41 @@ const UNCHANGED = [
 ]
 
 for (const [text, expected, name] of MASKED) {
-  test(`가림: ${text}`, () => assert.equal(maskPersonalData(text, name), expected))
+  test(`가림: ${text}`, () => assert.equal(mask(text, name), expected))
 }
 for (const [text, name] of UNCHANGED) {
-  test(`유지: ${text}`, () => assert.equal(maskPersonalData(text, name), text))
+  test(`유지: ${text}`, () => assert.equal(mask(text, name), text))
 }
-test('빈 값도 오류 없이 처리', () => assert.equal(maskPersonalData(null, null), ''))
+test('빈 값도 오류 없이 처리', () => assert.equal(mask(null, null), ''))
+
+// 규칙을 테이블로 옮기면서 확정한 동작
+const DECIDED = [
+  ['예금주를 김철수로 바꿔 주세요', '예금주를 [이름]로 바꿔 주세요', '김철수'],   // 조사 '로'는 지명으로 보지 않는다
+  ['홍 길동입니다', '[이름]입니다', '홍 길동'],                                     // 등록된 그대로의 이름도 찾는다
+  ['이수동 매장에 갔어요', '이수동 매장에 갔어요', '이수'],
+  ['홍길동군에게 전달해 주세요', '[이름]군에게 전달해 주세요', '홍길동'],             // 호칭이나 말투와 겹치는 군·구·시·면은 예외가 아니다
+  ['저 홍길동구요', '저 [이름]구요', '홍길동'],
+  ['홍길동시죠?', '[이름]시죠?', '홍길동'],
+  ['홍길동면 됩니다', '[이름]면 됩니다', '홍길동'],
+  ['이수점에서 샀어요', '이수점에서 샀어요', '이수'],
+  ['JOHN SMITH 입니다', '[이름] 입니다', 'John Smith'],
+  ['계좌 110-123-456789, 송장 1234-5678-9012', '계좌 [계좌번호], 송장 1234-5678-9012'],
+  ['입금했어요 주문번호 2026120112345', '입금했어요 주문번호 2026120112345']
+]
+for (const [text, expected, name] of DECIDED) {
+  test(`확정: ${text}`, () => assert.equal(mask(text, name), expected))
+}
+
+for (const rule of rules) {
+  test(`초기 규칙이 저장 전 검사를 통과: ${rule.name}`, () => assert.deepEqual(validateRule(rule, limits), []))
+}
+
+test('규칙이 없으면 원문을 돌려주지 않고 오류', () => {
+  assert.throws(() => maskPersonalData('010-1234-5678', { rules: [], timeoutMs: 100 }), { code: 'MASKING_FAILED' })
+})
+test('오래 걸리는 정규식은 실제 마스킹 중에도 중단', () => {
+  const slow = { name: '느림', ruleType: 'PATTERN', pattern: '(a+)+$', replacement: 'x', priority: 1 }
+  assert.throws(
+    () => maskPersonalData('a'.repeat(50) + '!', { rules: [slow], timeoutMs: 100 }), { code: 'MASKING_FAILED' }
+  )
+})

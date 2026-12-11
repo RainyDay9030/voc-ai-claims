@@ -1,5 +1,6 @@
 import cds from '@sap/cds'
 import { createAiService } from './lib/ai-service.js'
+import { maskPersonalData, validateRule } from './lib/masking.js'
 
 const LOG = cds.log('voc')
 
@@ -27,9 +28,11 @@ const idOf = req => req.params?.at(-1)?.ID ?? req.params?.at(-1) ?? req.data.ID
 
 export default class VocService extends cds.ApplicationService {
   async init() {
-    const { Claims, Manuals, Departments, Urgencies } = this.entities
+    const { Claims, Manuals, Departments, Urgencies, MaskingRules } = this.entities
     const db = cds.entities('sap.voc')
     const ai = createAiService()
+
+    const readMaskingRules = () => SELECT.from(db.MaskingRules).where({ isActive: true }).orderBy('priority', 'ID')
 
     // ========================================================
     // 클레임 생성·수정 규칙
@@ -89,7 +92,7 @@ export default class VocService extends cds.ApplicationService {
      */
     const runAi = async (ID, user) => {
       const input = await cds.tx({ user }, async () => {
-        const claim = await SELECT.one.from(db.Claims, ID).columns('title', 'description', 'customerName', 'status_code')
+        const claim = await SELECT.one.from(db.Claims, ID)
         assertStatus(claim, CAN_GENERATE)
         const [departments, urgencies, manuals] = [
           await SELECT.from(db.Departments).columns('code', 'name', 'description', 'keywords', 'isDefault', 'isActive').orderBy('code'),
@@ -98,8 +101,7 @@ export default class VocService extends cds.ApplicationService {
           await SELECT.from(db.Manuals).columns('ID', 'title', 'department_code', 'content', 'embedding')
             .where({ isActive: true }).orderBy('ID')
         ]
-        const { title, description, customerName } = claim
-        return { title, description, customerName, departments, urgencies, manuals }
+        return { claim, departments, urgencies, manuals, maskingRules: await readMaskingRules() }
       })
 
       const result = await ai.generate(input)
@@ -138,13 +140,14 @@ export default class VocService extends cds.ApplicationService {
         if (error.code in { CLAIM_NOT_FOUND: 1, CLAIM_WRONG_STATUS: 1 }) throw error
         // 제공자의 자세한 오류는 로그에만 남기고, 사용자에게는 일반 메시지를 보낸다.
         LOG.error(`AI 생성 실패 (클레임 ${ID}):`, error)
+        if (error.code === 'MASKING_FAILED') return req.reject(500, 'MASKING_FAILED')
         return req.reject(502, 'AI_FAILED')
       }
       return readClaim(ID)
     })
 
     // 자동 트리거: 새 클레임이 커밋된 뒤 백그라운드에서 실행한다.
-    // 실패해도 클레임은 이미 저장되어 있고, 상태는 New로 남는다.
+    // AI나 마스킹이 실패해도 클레임은 이미 저장되어 있고, 상태는 New로 남는다.
     this.after('CREATE', Claims, (_, req) => {
       const { user, data: { ID } } = req
       req.on('succeeded', () => {
@@ -224,17 +227,52 @@ export default class VocService extends cds.ApplicationService {
     })
 
     // ========================================================
+    // 마스킹 규칙
+    // ========================================================
+
+    // FIELD 규칙이 비교할 수 있는 클레임 필드
+    const claimFields = Object.values(db.Claims.elements).filter(e => e.type === 'cds.String').map(e => e.name)
+
+    // 검사를 통과하지 못한 규칙은 저장하지 않는다.
+    this.before(['CREATE', 'UPDATE'], MaskingRules, async req => {
+      // 일부 필드만 수정하는 요청도 있으므로, 저장된 값과 합쳐서 완성된 규칙으로 검사한다.
+      const current = req.event === 'UPDATE' ? await SELECT.one.from(db.MaskingRules, idOf(req)) : null
+      const rule = { ...current, ...req.data }
+      for (const { code, target, args } of validateRule(rule, { ...cds.env.voc.masking, fieldNames: claimFields })) {
+        req.error(400, code, target, args)
+      }
+    })
+
+    this.on('previewMasking', async req => {
+      const { text, customerName } = req.data
+      const { timeoutMs, previewMessageLength } = cds.env.voc.masking
+      // 실제 클레임과 같은 모양으로 넘긴다. 입력받지 않은 필드는 빈 값으로 둔다.
+      const fields = { ...Object.fromEntries(claimFields.map(name => [name, null])), customerName }
+      let masked
+      try {
+        masked = maskPersonalData(text, { rules: await readMaskingRules(), fields, timeoutMs })
+      } catch (error) {
+        LOG.error('마스킹 미리보기 실패:', error)
+        return req.reject(500, 'MASKING_PREVIEW_FAILED')
+      }
+      // Fiori는 unbound action이 돌려준 값을 보여주지 않으므로 메시지로도 보낸다. (응답 헤더로 나가서 길이를 줄인다)
+      req.info(masked.length > previewMessageLength ? `${masked.slice(0, previewMessageLength)}…` : masked)
+      return masked
+    })
+
+    // ========================================================
     // 매뉴얼 임베딩
     // ========================================================
 
     // 비어 있는 임베딩만 계산한다. 실패한 매뉴얼은 비어 있는 채로 남아 다음 시작 때 다시 시도된다.
     const fillEmbeddings = async (where = {}) => {
-      const manuals = await cds.tx({ user: cds.User.privileged }, () =>
-        SELECT.from(db.Manuals).columns('ID', 'title', 'content', 'modifiedAt').where({ ...where, embedding: null })
-      )
+      const { manuals, maskingRules } = await cds.tx({ user: cds.User.privileged }, async () => ({
+        manuals: await SELECT.from(db.Manuals).columns('ID', 'title', 'content', 'modifiedAt').where({ ...where, embedding: null }),
+        maskingRules: await readMaskingRules()
+      }))
       for (const manual of manuals) {
         try {
-          const embedding = await ai.embedManual(manual)
+          const embedding = await ai.embedManual(manual, maskingRules)
           // 계산하는 사이에 내용이 또 바뀌었으면 저장하지 않는다. (바뀐 내용은 그 수정이 따로 계산한다)
           await cds.tx({ user: cds.User.privileged }, () =>
             UPDATE(db.Manuals)

@@ -184,21 +184,27 @@ export function createAiService() {
     usesEmbeddings: provider.usesEmbeddings,
 
     /** 매뉴얼의 임베딩을 계산해 DB에 저장할 JSON 문자열로 돌려준다. */
-    async embedManual({ title, content }) {
-      return JSON.stringify(await provider.embed(maskPersonalData(`${title}\n${content}`)))
+    async embedManual({ title, content }, maskingRules) {
+      const text = maskPersonalData(`${title}\n${content}`, {
+        rules: maskingRules, timeoutMs: cds.env.voc.masking.timeoutMs
+      })
+      return JSON.stringify(await provider.embed(text))
     },
 
     /**
      * 문의를 분류하고 답변 초안을 만든다.
-     * 허용되는 부서와 긴급도는 호출하는 쪽이 테이블에서 읽어 넘겨준다.
-     * customerName은 본문에서 찾아 가리는 데만 쓰고, AI에는 보내지 않는다.
+     * 허용되는 부서와 긴급도, 마스킹 규칙은 호출하는 쪽이 테이블에서 읽어 넘겨준다.
+     * claim의 다른 필드(고객명 등)는 본문에서 찾아 가리는 데만 쓰고, AI에는 보내지 않는다.
      * @returns {{ urgency, department, draftReply, matchedManuals, model }}
+     * @throws {MaskingError} 마스킹에 실패한 경우. 이때 AI는 호출되지 않는다.
      */
-    async generate({ title, description, customerName, departments, urgencies, manuals }) {
-      // 이 지점부터는 마스킹된 문의만 쓴다. 제공자에게는 원본과 고객명을 넘기지 않는다.
+    async generate({ claim, departments, urgencies, manuals, maskingRules }) {
+      // 마스킹된 복사본을 만든다. 실패하면 여기서 오류가 나므로 AI 호출까지 가지 않는다.
+      // 이 지점부터는 복사본만 쓰고, 제공자에게 원본과 고객명을 넘기지 않는다.
+      const masking = { rules: maskingRules, fields: claim, timeoutMs: cds.env.voc.masking.timeoutMs }
       const inquiry = {
-        title: maskPersonalData(title, customerName),
-        description: maskPersonalData(description, customerName)
+        title: maskPersonalData(claim.title, masking),
+        description: maskPersonalData(claim.description, masking)
       }
       const activeDepartments = departments.filter(d => d.isActive)
       const defaultDepartment = departments.find(d => d.isDefault)

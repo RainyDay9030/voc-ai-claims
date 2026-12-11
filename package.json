@@ -10,7 +10,8 @@
     "@cap-js/sqlite": "^3"
   },
   "scripts": {
-    "start": "cds-serve"
+    "start": "cds-serve",
+    "test": "node --test test/"
   },
   "private": true,
   "cds": {
@@ -37,6 +38,12 @@
                 "Admin"
               ]
             },
+            "privacyadmin": {
+              "password": "privacyadmin",
+              "roles": [
+                "PrivacyAdmin"
+              ]
+            },
             "*": false
           }
         }
@@ -50,6 +57,12 @@
       "ai": {
         "timeoutMs": 30000,
         "maxRetries": 2
+      },
+      "masking": {
+        "timeoutMs": 100,
+        "maxPatternLength": 500,
+        "probeLength": 5000,
+        "previewMessageLength": 1000
       }
     }
   }

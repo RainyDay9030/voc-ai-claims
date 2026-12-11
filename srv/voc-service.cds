@@ -2,10 +2,10 @@ using {sap.voc as db} from '../db/schema';
 
 // ============================================================
 // VOC 서비스
-// - 로그인한 세 역할(Agent, Approver, Admin)만 접근할 수 있다.
+// - 로그인한 네 역할(Agent, Approver, Admin, PrivacyAdmin)만 접근할 수 있다.
 // - 엔티티별 세부 권한은 아래 @restrict로 나눈다.
 // ============================================================
-@requires: ['Agent', 'Approver', 'Admin']
+@requires: ['Agent', 'Approver', 'Admin', 'PrivacyAdmin']
 service VocService {
 
     // 클레임: Agent는 작성·수정·AI 생성, Approver는 승인·반려, Admin은 조회만 한다.
@@ -55,6 +55,16 @@ service VocService {
         { grant: 'UPDATE', to: 'Admin' }
     ]
     entity ClaimStatuses  as projection on db.ClaimStatuses;
+
+    // 마스킹 규칙: PrivacyAdmin만 볼 수 있고 바꿀 수 있다.
+    // 삭제는 허용하지 않는다. 쓰지 않을 규칙은 isActive = false로 끈다.
+    @odata.draft.enabled
+    @restrict: [{ grant: ['READ', 'CREATE', 'UPDATE'], to: 'PrivacyAdmin' }]
+    entity MaskingRules   as projection on db.MaskingRules;
+
+    // 활성 규칙을 적용한 결과를 미리 본다. 아무것도 저장하지 않는다.
+    @requires: 'PrivacyAdmin'
+    action previewMasking(text: LargeString @mandatory, customerName: String(50)) returns LargeString;
 }
 
 // ------------------------------------------------------------
@@ -82,6 +92,15 @@ annotate VocService.Claims with {
 annotate VocService.Departments with {
     code @mandatory;
     name @mandatory;
+};
+
+annotate VocService.MaskingRules with {
+    name           @mandatory;
+    ruleType       @mandatory  @assert.range;
+    replacement    @mandatory;
+    priority       @mandatory;
+    sampleText     @mandatory;
+    sampleExpected @mandatory;
 };
 
 annotate VocService.Manuals with {

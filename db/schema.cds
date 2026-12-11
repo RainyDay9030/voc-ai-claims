@@ -97,3 +97,28 @@ entity Manuals : cuid, managed {
     embedding          : LargeString;
     embeddingUpdatedAt : Timestamp;
 }
+
+/**
+ * 개인정보 마스킹 규칙
+ * 외부 AI로 보내기 전에 무엇을 가릴지 정한다. 실행 방법은 srv/lib/masking.js에 있다.
+ */
+entity MaskingRules : cuid, managed {
+    name             : String(100);
+    ruleType         : String(20) enum {
+        PATTERN;                                // 정규식 모양만으로 찾는다
+        CONTEXT;                                // 정규식 + 근처에 문맥 단어가 있어야 한다
+        FIELD;                                  // 클레임의 다른 필드 값과 같은 글자를 찾는다
+    };
+    pattern          : String(500);             // PATTERN, CONTEXT: 찾을 정규식
+    contextKeywords  : String(500);             // CONTEXT: 근처에 있어야 하는 단어, 쉼표로 구분
+    excludeKeywords  : String(500);             // CONTEXT: 이 단어가 더 가까우면 가리지 않음, 쉼표로 구분
+    contextWindow    : Integer;                 // CONTEXT: 앞뒤 몇 글자 안에서 단어를 찾을지
+    fieldName        : String(50);              // FIELD: 비교할 클레임 필드 (예: customerName)
+    notFollowedBy    : String(500);             // 바로 뒤에 이 글자가 오면 가리지 않음, 쉼표로 구분
+    replacement      : String(50);              // 바꿀 글자 (예: [주민등록번호])
+    priority         : Integer;                 // 작은 숫자부터 적용한다
+    sampleText       : String(500);             // 이 규칙이 반드시 잡아야 하는 예시 (실제 개인정보는 쓰지 않는다)
+    sampleExpected   : String(500);             // sampleText의 기대 결과
+    sampleFieldValue : String(100);             // FIELD: 예시를 검사할 때 쓸 필드 값
+    isActive         : Boolean default true;
+}
