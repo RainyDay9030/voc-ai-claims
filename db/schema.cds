@@ -82,6 +82,10 @@ entity Claims : cuid, managed {
     aiSuggestedDepartment : String(20);                          // AI 첫 추천 부서 코드 (이후 변경 불가)
     aiModel               : String(50);                          // 마지막 사용 AI 모드/모델명
     aiGeneratedAt         : Timestamp;                           // 마지막 AI 생성 시각
+
+    // 화면에서 AI 첫 추천값을 코드 대신 이름으로 보여주기 위한 연결 (DB 컬럼은 생기지 않는다)
+    aiSuggestedUrgencyInfo    : Association to Urgencies on aiSuggestedUrgencyInfo.code = aiSuggestedUrgency;
+    aiSuggestedDepartmentInfo : Association to Departments on aiSuggestedDepartmentInfo.code = aiSuggestedDepartment;
 }
 
 /**

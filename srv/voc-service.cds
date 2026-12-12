@@ -42,6 +42,13 @@ service VocService {
     @odata.draft.enabled
     entity Departments    as projection on db.Departments;
 
+    // 드롭다운용: 사용 중인 부서만 보여준다. 읽기 전용.
+    // 클레임·매뉴얼의 department 연결은 이 목록이 아니라 위의 Departments를 가리키게 한다.
+    @readonly
+    @cds.redirection.target: false
+    @restrict: [{ grant: 'READ', to: ['Agent', 'Approver', 'Admin'] }]
+    entity ActiveDepartments as projection on db.Departments where isActive = true;
+
     @restrict: [
         { grant: 'READ', to: ['Agent', 'Approver', 'Admin'] },
         { grant: '*', to: 'Admin' }
