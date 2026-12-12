@@ -41,7 +41,7 @@
   - `mock` 모드: 키워드 매칭 기반 유사도로 검색.
   - 검색 개수(top K, 기본 3)와 최소 유사도 기준은 코드에 쓰지 않고 `package.json`의 cds 설정(예: `cds.voc.rag`)으로 관리한다.
   - 임베딩 채우기: 서버 시작 시 `embedding`이 비어 있는 Manuals만 계산해 저장한다 (mock 모드에서는 건너뜀).
-  - 임베딩 최신화: Manuals의 `content`가 수정되면 기존 임베딩을 비우고 다시 계산한다. 예전 내용의 임베딩으로 검색되는 일이 없어야 한다.
+  - 임베딩 최신화: Manuals의 `title` 또는 `content`가 실제로 바뀌면 기존 임베딩을 비우고 다시 계산한다. 예전 내용의 임베딩으로 검색되는 일이 없어야 한다.
 - 개인정보 보호 (마스킹):
   - 외부 AI로 나가는 텍스트(LLM에 보내는 문의 제목·내용, 임베딩용 문의와 매뉴얼)는 모두 보내기 전에 마스킹한다. 대상은 이름, 전화번호, 이메일, 주민등록번호, 카드번호, 계좌번호, 주소다. customerName 필드 자체는 보내지 않는다.
   - 마스킹 규칙은 코드에 쓰지 않고 `MaskingRules` 테이블로 관리한다. `srv/lib/masking.js`는 **규칙을 실행하고 검사하는 엔진**만 갖는다. 새로운 탐지 방식(ruleType)이 필요할 때만 코드를 고치고, 같은 방식의 규칙 추가·수정은 테이블에서 끝나야 한다.
@@ -161,6 +161,14 @@ New ──AI 생성──▶ Drafted ──승인──▶ Approved (최종, 잠
 3. `rejectClaim(reason: String)`
    - 실행 조건: status가 Drafted일 때만. rejectReason 저장 → status = 'Rejected'
 
+### 입력·삭제 규칙
+- Claims의 title, description과 액션 파라미터 finalText, reason은 필수(`@mandatory`)다.
+- finalReply는 approveClaim으로만 저장한다 (`@readonly`). status, rejectReason, matchedManuals, 수정 여부 플래그, aiSuggested*, aiModel, aiGeneratedAt도 화면에서 직접 고칠 수 없다.
+- Claims는 아무도 삭제할 수 없다.
+- Departments는 Claims·Manuals가, Urgencies는 Claims가 쓰고 있으면 삭제를 막는다(409). 'Unassigned' 긴급도는 삭제할 수 없다. 부서는 삭제 대신 isActive = false로 사용을 멈춘다.
+- 이미 있는 부서 코드로 추가하면 409로 거부한다.
+- isDefault는 1개만 true로 둔다. 새 부서를 기본으로 지정하면 기존 기본 부서는 자동으로 false가 된다.
+
 ### Unbound Action
 - `previewMasking(text: LargeString, customerName: String) returns LargeString`
   - 활성 규칙을 적용한 결과를 돌려준다. 아무것도 저장하지 않고 AI도 호출하지 않는다.
@@ -218,7 +226,7 @@ New ──AI 생성──▶ Drafted ──승인──▶ Approved (최종, 잠
 - mocked 인증으로 사용자 4명을 만든다: `agent`(Agent), `approver`(Approver), `admin`(Admin), `privacyadmin`(PrivacyAdmin). 로컬용 비밀번호를 쓴다.
 - Agent: 클레임 조회·생성·수정, generateAiResponse
 - Approver: 조회, approveClaim, rejectClaim
-- Admin: Departments, Manuals 등 코드 테이블 관리 (다른 역할은 읽기만). MaskingRules는 제외한다.
+- Admin: Departments, Manuals, Urgencies 관리 (다른 역할은 읽기만). ClaimStatuses는 코드가 고정이므로 이름·색상 수정(UPDATE)만 허용한다. 클레임은 조회만 할 수 있다. MaskingRules는 제외한다.
 - PrivacyAdmin: MaskingRules 조회·생성·수정, previewMasking. 다른 역할은 MaskingRules를 **읽을 수도 없다**. 반대로 PrivacyAdmin은 클레임을 볼 수 없다. 규칙 삭제는 아무에게도 허용하지 않는다.
 - `@restrict`로 적용한다.
 
@@ -248,6 +256,10 @@ New ──AI 생성──▶ Drafted ──승인──▶ Approved (최종, 잠
 - 화면 라벨은 모두 i18n 파일(`_i18n/i18n.properties`)에 한국어로 넣고 `{i18n>...}`로 참조한다.
 - List Report: 제목, 고객명, 긴급도(색상), 부서, 상태(색상), 생성일 컬럼. 상태·긴급도·부서 필터.
 - 긴급도, 부서, 상태는 코드 대신 이름이 보이게 하고, 수정할 때는 드롭다운(Value Help)으로 고르게 한다. 부서 드롭다운에는 활성 부서만 나온다.
+  - 부서 드롭다운은 서비스의 읽기 전용 목록 `ActiveDepartments`(isActive = true인 부서)를 쓴다. 클레임·매뉴얼의 department 연결은 그대로 Departments를 가리킨다.
+  - AI 첫 추천값(aiSuggestedUrgency, aiSuggestedDepartment)도 이름으로 보이게 Claims에 이름 조회용 연결(aiSuggestedUrgencyInfo, aiSuggestedDepartmentInfo)을 둔다. DB 컬럼은 생기지 않는다.
+- 클레임과 마스킹 규칙 목록에는 삭제 버튼을 보이지 않는다 (`Capabilities.DeleteRestrictions`).
+- i18n 키 이름은 `@sap/cds` 기본 문구 키(CreatedAt, CreatedBy, Description, Name 등)와 겹치지 않게 짓는다. 겹치면 기본 문구가 우선 적용된다.
 - Object Page 섹션: 문의 내용 / AI 분석 결과(긴급도, 부서, 참조 매뉴얼, AI 초안, AI 추천 원본값, 생성 시각) / 최종 처리(최종 답변, 반려 사유).
 - 긴 텍스트 필드는 여러 줄 입력(`@UI.MultiLineText`)으로 표시한다.
 - 액션 버튼: 'AI 답변 생성', '승인', '반려'.
@@ -256,9 +268,20 @@ New ──AI 생성──▶ Drafted ──승인──▶ Approved (최종, 잠
   - `@Common.SideEffects`로 액션 후 화면 값이 바로 갱신되게 한다.
 - Departments, Manuals도 List Report + Object Page로 만들어 Admin이 화면에서 추가·수정할 수 있게 한다.
 - MaskingRules는 List Report + Object Page로 만든다 (PrivacyAdmin 관리용).
-  - 목록: 이름, 종류, 바꿀 글자, 적용 순서, 사용 여부, 변경자, 변경일. 적용 순서로 정렬한다.
+  - 목록: 이름, 종류, 찾는 모양(pattern), 바꿀 글자, 예외(notFollowedBy), 적용 순서, 사용 여부, 변경자, 변경일. 적용 순서로 정렬한다.
   - 상세: 규칙 내용 / 예시 / 변경자·변경일(managed)이 보이게 한다.
   - 목록 화면에 '마스킹 미리보기'(previewMasking) 버튼을 둔다.
+
+### 앱과 로컬 런치패드 (`app/`)
+- 화면을 Fiori Elements 앱 4개로 만든다: `app/claims`, `app/departments`, `app/manuals`, `app/maskingrules`.
+  - 각 앱은 `webapp/manifest.json`, `webapp/Component.js`, `webapp/i18n/i18n.properties`(앱·타일 제목)를 갖는다.
+  - `manifest.json`에 List Report + Object Page 라우팅과, 타일로 열 수 있게 `crossNavigation.inbounds`(semantic object + action)를 둔다.
+  - 화면 어노테이션은 앱마다 나누지 않고 `app/annotations.cds` 하나를 같이 쓴다.
+- `app/launchpage.html`: 로컬 시험용 런치패드(ushell sandbox). 타일 4개(클레임 처리, 부서 관리, 매뉴얼 관리, 마스킹 규칙 관리)를 보여준다.
+  - UI5는 CDN에서 불러오고, 빌드 도구(UI5 Tooling, Fiori tools 생성기) 없이 `cds watch`가 `app/` 폴더를 그대로 제공하게 한다.
+  - 로컬에서는 역할과 상관없이 타일 4개를 모두 보여주고, 권한은 서버(@restrict)가 확인한다.
+- Urgencies, ClaimStatuses, ActiveDepartments는 앱을 만들지 않는다 (드롭다운·이름·색상용 데이터).
+- BTP 배포용 파일(mta.yaml, xs-app.json, HTML5 Application Repository 설정)과 Work Zone 등록은 만들지 않는다. README의 향후 배포 계획에 적는다.
 
 ---
 
@@ -289,9 +312,10 @@ New ──AI 생성──▶ Drafted ──승인──▶ Approved (최종, 잠
 - `app/annotations.cds`, `_i18n/i18n.properties`를 만든다.
 - Fiori preview에서 확인할 항목 체크리스트를 알려준다.
 
-**Phase 5 — 문서화 + 검증**
+**Phase 5 — 앱·런치패드 + 문서화 + 검증**
+- `app/` 아래에 앱 4개와 `app/launchpage.html`을 만든다 (4장 '앱과 로컬 런치패드'). 서버를 띄워 런치패드에서 타일 4개로 각 화면에 들어가지는지 확인한다.
 - `.env.example` (AI_MODE, OPENAI_API_KEY, OPENAI_MODEL, OPENAI_EMBEDDING_MODEL), `.gitignore`(`.env`와 `.env.*` 제외, `.env.example`은 포함), `README.md`를 만든다.
-- README 내용: 프로젝트 소개, 아키텍처 요약, 하드코딩 대신 코드 테이블로 관리한 설계 이유, 실행 방법(`cds watch`), API 키 설정, 로컬 로그인 계정, 테스트 방법, 향후 BTP 배포 계획(HANA Cloud에서는 벡터 전용 타입 `cds.Vector` 사용 가능, AI Core 교체 지점, XSUAA).
+- README 내용: 프로젝트 소개, 아키텍처 요약, 하드코딩 대신 코드 테이블로 관리한 설계 이유, 실행 방법(`cds watch` 후 `http://localhost:4004/launchpage.html`), API 키 설정, 로컬 로그인 계정, 테스트 방법, 향후 BTP 배포 계획(HANA Cloud에서는 벡터 전용 타입 `cds.Vector` 사용 가능, AI Core 교체 지점, XSUAA).
 - README의 개인정보 마스킹 항목:
   - 규칙을 테이블로 관리하고, 실패하면 AI를 호출하지 않게 한 설계 이유
   - 정규식 마스킹의 한계: 성을 뺀 이름, 문맥 단어 없는 계좌번호, 풀어 쓴 주소는 못 잡는다.
