@@ -1,0 +1,440 @@
+# ============================================================
+# VOC AI 클레임 - 시나리오 테스트 (PROMPT.md Phase 5의 1~14번)
+#
+# 사용법
+#   1. 서버 실행: cds watch   (mock 모드, DB는 메모리라 재시작하면 초기화)
+#   2. VS Code에 "REST Client" 확장을 설치하고, 각 요청 위의 "Send Request"를 위에서부터 순서대로 누른다.
+#      앞 요청의 결과(새 클레임 ID 등)를 뒤 요청이 쓰므로 순서를 지킨다.
+#   3. 각 요청 위의 "기대:" 주석과 결과를 비교한다.
+#
+# '# @expect ...' 주석은 자동 실행용 표시다. REST Client는 무시한다.
+#   @expect 200            → 응답 코드
+#   @expect-body 글자       → 응답에 이 글자가 있어야 함
+#   @expect-not-body 글자   → 응답에 이 글자가 없어야 함
+#   @wait 1500             → 보내기 전에 1.5초 기다림 (뒤에서 도는 AI 처리 대기)
+# ============================================================
+
+@host = http://localhost:4004
+@api = {{host}}/odata/v4/voc
+@json = application/json
+
+# 샘플 클레임 ID (db/data/sap.voc-Claims.csv)
+@c1 = c1000000-0000-4000-8000-000000000001
+@c2 = c1000000-0000-4000-8000-000000000002
+@c3 = c1000000-0000-4000-8000-000000000003
+@c4 = c1000000-0000-4000-8000-000000000004
+@c5 = c1000000-0000-4000-8000-000000000005
+@c6 = c1000000-0000-4000-8000-000000000006
+@m2 = a1000000-0000-4000-8000-000000000002
+
+
+# ============================================================
+# 1. 클레임 생성 → 자동 AI 생성으로 Drafted가 되는지
+#    Fiori 화면과 같은 순서: 초안(draft) 만들기 → 저장(draftActivate)
+# ============================================================
+
+### 1-1. 새 클레임 초안 만들기
+# 기대: 201
+# @expect 201
+# @name newClaim
+POST {{api}}/Claims
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{
+  "title": "결제가 두 번 됐어요",
+  "customerName": "홍길동",
+  "description": "어제 주문 하나에 카드 결제가 두 번 됐습니다. 010-1234-5678로 연락 주세요."
+}
+
+### 1-2. 저장 (이때 클레임이 생기고, 저장이 끝난 뒤 AI가 뒤에서 돈다)
+# 기대: 201 (새 클레임이 생겼으므로), 저장 직후 status는 New
+# @expect 201
+# @expect-body "status_code":"New"
+POST {{api}}/Claims(ID={{newClaim.response.body.$.ID}},IsActiveEntity=false)/VocService.draftActivate
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+### 1-3. 잠시 뒤 다시 조회 → AI가 끝나 Drafted, 결제팀(PAYMENT)으로 분류
+# 기대: status_code Drafted, department_code PAYMENT, aiDraftReply가 채워짐
+# @wait 1500
+# @expect 200
+# @expect-body "status_code":"Drafted"
+# @expect-body "department_code":"PAYMENT"
+GET {{api}}/Claims(ID={{newClaim.response.body.$.ID}},IsActiveEntity=true)?$select=status_code,department_code,urgency_code,aiDraftReply,matchedManuals
+Authorization: Basic agent:agent
+
+
+# ============================================================
+# 2. 샘플 클레임 6건에 AI 생성 → 부서별로 맞게 분류되는지
+#    (샘플은 CSV로 들어가 자동 생성을 타지 않으므로 버튼과 같은 액션을 직접 부른다)
+# ============================================================
+
+### 2-1. 그릇 파손 → 품질팀
+# @expect 200
+# @expect-body "department_code":"QUALITY"
+POST {{api}}/Claims(ID={{c1}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+### 2-2. 배송 지연 → 물류팀
+# @expect 200
+# @expect-body "department_code":"LOGISTICS"
+POST {{api}}/Claims(ID={{c2}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+### 2-3. 이중 결제 → 결제팀
+# @expect 200
+# @expect-body "department_code":"PAYMENT"
+POST {{api}}/Claims(ID={{c3}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+### 2-4. 개인정보 삭제·탈퇴 → 계정·개인정보팀
+# @expect 200
+# @expect-body "department_code":"ACCOUNT"
+POST {{api}}/Claims(ID={{c4}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+### 2-5. 응대 불친절 → CS운영팀
+# @expect 200
+# @expect-body "department_code":"CS_OPS"
+POST {{api}}/Claims(ID={{c5}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+### 2-6. 매장 운영 시간 → 일반상담
+# @expect 200
+# @expect-body "department_code":"GENERAL"
+POST {{api}}/Claims(ID={{c6}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+
+# ============================================================
+# 3. 승인 / 반려
+# ============================================================
+
+### 3-1. 승인자가 6번 클레임 승인 → Approved, 최종 답변 저장
+# @expect 200
+# @expect-body "status_code":"Approved"
+# @expect-body "finalReply":"주말에도 10시부터 운영합니다."
+POST {{api}}/Claims(ID={{c6}},IsActiveEntity=true)/VocService.approveClaim
+Authorization: Basic approver:approver
+Content-Type: {{json}}
+
+{ "finalText": "주말에도 10시부터 운영합니다." }
+
+### 3-2. 승인자가 5번 클레임 반려 → Rejected, 반려 사유 저장
+# @expect 200
+# @expect-body "status_code":"Rejected"
+# @expect-body "rejectReason":"사과 문장을 더 넣어 주세요"
+POST {{api}}/Claims(ID={{c5}},IsActiveEntity=true)/VocService.rejectClaim
+Authorization: Basic approver:approver
+Content-Type: {{json}}
+
+{ "reason": "사과 문장을 더 넣어 주세요" }
+
+
+# ============================================================
+# 4. 상태에 맞지 않는 액션은 거부되는지
+# ============================================================
+
+### 4-1. 이미 승인된 6번을 다시 승인 → 409
+# @expect 409
+# @expect-body 현재 상태(Approved)
+POST {{api}}/Claims(ID={{c6}},IsActiveEntity=true)/VocService.approveClaim
+Authorization: Basic approver:approver
+Content-Type: {{json}}
+
+{ "finalText": "다시 승인" }
+
+### 4-2. 반려된 5번을 승인 → 409 (승인·반려는 초안 작성 상태에서만)
+# @expect 409
+# @expect-body 현재 상태(Rejected)
+POST {{api}}/Claims(ID={{c5}},IsActiveEntity=true)/VocService.approveClaim
+Authorization: Basic approver:approver
+Content-Type: {{json}}
+
+{ "finalText": "승인" }
+
+
+# ============================================================
+# 5. 승인자는 AI 답변 생성을 할 수 없는지 (권한)
+# ============================================================
+
+### 5-1. approver로 AI 생성 → 403
+# @expect 403
+POST {{api}}/Claims(ID={{c1}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic approver:approver
+Content-Type: {{json}}
+
+{}
+
+
+# ============================================================
+# 6. 관리자가 부서를 추가하면 코드 수정 없이 그 부서로 분류되는지
+# ============================================================
+
+### 6-1. 관리자가 '설치팀' 추가 (키워드: 설치, 조립, 기사 방문)
+# @expect 201
+POST {{api}}/Departments
+Authorization: Basic admin:admin
+Content-Type: {{json}}
+
+{
+  "IsActiveEntity": true,
+  "code": "INSTALL",
+  "name": "설치팀",
+  "description": "가구·가전의 설치, 조립, 설치 기사 방문 일정 문의를 담당합니다.",
+  "keywords": "설치,조립,기사 방문",
+  "isActive": true
+}
+
+### 6-2. 설치 관련 클레임 등록 (바로 저장)
+# @expect 201
+# @name installClaim
+POST {{api}}/Claims
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{
+  "IsActiveEntity": true,
+  "title": "책상 조립 기사 방문 일정 변경",
+  "customerName": "김설치",
+  "description": "주문한 책상 설치 기사 방문 날짜를 다음 주로 바꾸고 싶어요."
+}
+
+### 6-3. 잠시 뒤 조회 → 설치팀(INSTALL)으로 분류
+# @wait 1500
+# @expect 200
+# @expect-body "department_code":"INSTALL"
+GET {{api}}/Claims(ID={{installClaim.response.body.$.ID}},IsActiveEntity=true)?$select=status_code,department_code
+Authorization: Basic agent:agent
+
+
+# ============================================================
+# 7. 매뉴얼 내용을 고치면 임베딩을 다시 계산하는지
+#    openai 모드에서만 확인한다. mock 모드는 임베딩을 쓰지 않아 embeddingUpdatedAt이 비어 있다.
+# ============================================================
+
+### 7-1. 관리자가 매뉴얼 내용 수정
+# @expect 200
+PATCH {{api}}/Manuals(ID={{m2}},IsActiveEntity=true)
+Authorization: Basic admin:admin
+Content-Type: {{json}}
+
+{ "content": "1. 출고 후 3일이 지나도 도착하지 않으면 배송 지연으로 본다. 2. 지연 보상으로 적립금 3,000원을 지급한다." }
+
+### 7-2. 임베딩 갱신 시각 확인 (openai 모드: 몇 초 뒤 새 시각 / mock 모드: null)
+# @wait 1500
+# @expect 200
+GET {{api}}/Manuals(ID={{m2}},IsActiveEntity=true)?$select=title,embeddingUpdatedAt
+Authorization: Basic admin:admin
+
+
+# ============================================================
+# 8. AI에 보내는 글의 개인정보가 가려지고, 송장번호는 남는지
+#    (previewMasking은 AI로 보내기 직전과 같은 마스킹을 보여준다. 자세한 예시는 npm test)
+# ============================================================
+
+### 8-1. 개인정보 관리자가 미리보기
+# @expect 200
+# @expect-body [이름]
+# @expect-body [전화번호]
+# @expect-body [이메일]
+# @expect-body [주민등록번호]
+# @expect-body [카드번호]
+# @expect-body [계좌번호]
+# @expect-body [주소]
+# @expect-body 송장 1234-5678-9012
+# @expect-not-body 홍길동
+POST {{api}}/previewMasking
+Authorization: Basic privacyadmin:privacyadmin
+Content-Type: {{json}}
+
+{
+  "customerName": "홍길동",
+  "text": "저는 홍길동입니다. 010-1234-5678, hong@test.co.kr, 주민번호 900101-1234567, 카드 1234-5678-9012-3456, 환불 계좌 110-123-456789, 주소 서울시 강남구 테헤란로 123. 송장 1234-5678-9012 확인 부탁드립니다."
+}
+
+
+# ============================================================
+# 9. 담당자가 부서를 바꾼 뒤 AI를 다시 돌리면, 담당자 값이 유지되는지
+# ============================================================
+
+### 9-1. 상담원이 1번 클레임 부서를 품질팀 → 물류팀으로 변경
+# @expect 200
+# @expect-body "departmentManuallySet":true
+PATCH {{api}}/Claims(ID={{c1}},IsActiveEntity=true)
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{ "department_code": "LOGISTICS" }
+
+### 9-2. AI 다시 생성 → 부서는 물류팀 그대로, AI 첫 추천값은 품질팀 그대로
+# @expect 200
+# @expect-body "department_code":"LOGISTICS"
+# @expect-body "aiSuggestedDepartment":"QUALITY"
+POST {{api}}/Claims(ID={{c1}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+
+# ============================================================
+# 10. 승인된 클레임은 수정·편집·액션이 모두 거부되는지 (3-1에서 승인한 6번)
+# ============================================================
+
+### 10-1. 직접 수정(PATCH) → 409
+# @expect 409
+# @expect-body 승인이 완료된 클레임은 수정할 수 없습니다
+PATCH {{api}}/Claims(ID={{c6}},IsActiveEntity=true)
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{ "title": "제목 변경" }
+
+### 10-2. 편집 시작(draftEdit) → 409
+# @expect 409
+POST {{api}}/Claims(ID={{c6}},IsActiveEntity=true)/VocService.draftEdit
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{ "PreserveChanges": true }
+
+### 10-3. AI 생성 → 409
+# @expect 409
+POST {{api}}/Claims(ID={{c6}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+
+# ============================================================
+# 11. 반려된 클레임에 AI를 다시 돌리면 Drafted로 돌아가고 반려 사유는 남는지 (3-2에서 반려한 5번)
+# ============================================================
+
+### 11-1. AI 다시 생성
+# @expect 200
+# @expect-body "status_code":"Drafted"
+# @expect-body "rejectReason":"사과 문장을 더 넣어 주세요"
+POST {{api}}/Claims(ID={{c5}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+
+# ============================================================
+# 12. 개인정보 관리자가 아니면 마스킹 규칙을 볼 수 없는지
+# ============================================================
+
+### 12-1. 상담원이 규칙 조회 → 403
+# @expect 403
+GET {{api}}/MaskingRules
+Authorization: Basic agent:agent
+
+### 12-2. 관리자가 규칙 조회 → 403
+# @expect 403
+GET {{api}}/MaskingRules
+Authorization: Basic admin:admin
+
+
+# ============================================================
+# 13. 잘못된 규칙은 이유와 함께 거부되고, 올바른 규칙은 코드 수정 없이 바로 반영되는지
+# ============================================================
+
+### 13-1. 괄호가 닫히지 않은 정규식 → 400, 이유 표시
+# @expect 400
+# @expect-body 정규식 문법이 올바르지 않습니다
+POST {{api}}/MaskingRules
+Authorization: Basic privacyadmin:privacyadmin
+Content-Type: {{json}}
+
+{
+  "IsActiveEntity": true,
+  "name": "사번", "ruleType": "PATTERN", "pattern": "EMP-(\\d{6}", "replacement": "[사번]", "priority": 90,
+  "sampleText": "사번은 EMP-123456입니다", "sampleExpected": "사번은 [사번]입니다"
+}
+
+### 13-2. 규칙 추가 전 미리보기 → 사번이 그대로 보임
+# @expect 200
+# @expect-body EMP-123456
+POST {{api}}/previewMasking
+Authorization: Basic privacyadmin:privacyadmin
+Content-Type: {{json}}
+
+{ "text": "제 사번은 EMP-123456입니다" }
+
+### 13-3. 올바른 규칙 추가 → 201
+# @expect 201
+POST {{api}}/MaskingRules
+Authorization: Basic privacyadmin:privacyadmin
+Content-Type: {{json}}
+
+{
+  "IsActiveEntity": true,
+  "name": "사번", "ruleType": "PATTERN", "pattern": "EMP-\\d{6}", "replacement": "[사번]", "priority": 90,
+  "sampleText": "사번은 EMP-123456입니다", "sampleExpected": "사번은 [사번]입니다"
+}
+
+### 13-4. 다시 미리보기 → 서버 재시작 없이 [사번]으로 가려짐
+# @expect 200
+# @expect-body [사번]
+# @expect-not-body EMP-123456
+POST {{api}}/previewMasking
+Authorization: Basic privacyadmin:privacyadmin
+Content-Type: {{json}}
+
+{ "text": "제 사번은 EMP-123456입니다" }
+
+
+# ============================================================
+# 14. 관리자가 매뉴얼을 사용 안 함으로 바꾸면 검색되지 않는지
+# ============================================================
+
+### 14-1. 바꾸기 전: 2번 클레임(배송 지연)은 '배송 지연 보상 규정'을 참조
+# @expect 200
+# @expect-body 배송 지연 보상 규정
+POST {{api}}/Claims(ID={{c2}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}
+
+### 14-2. 관리자가 '배송 지연 보상 규정'을 사용 안 함으로 변경
+# @expect 200
+# @expect-body "isActive":false
+PATCH {{api}}/Manuals(ID={{m2}},IsActiveEntity=true)
+Authorization: Basic admin:admin
+Content-Type: {{json}}
+
+{ "isActive": false }
+
+### 14-3. 다시 생성 → 참조 매뉴얼에서 빠짐
+# @expect 200
+# @expect-not-body 배송 지연 보상 규정
+POST {{api}}/Claims(ID={{c2}},IsActiveEntity=true)/VocService.generateAiResponse
+Authorization: Basic agent:agent
+Content-Type: {{json}}
+
+{}

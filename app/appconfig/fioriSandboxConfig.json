@@ -1,0 +1,25 @@
+{
+  "_comment": "로컬 런치패드(launchpage.html)가 자동으로 읽는 설정. UI5 시험용 런치패드의 데모 타일(Sample Applications)을 비운다. 우리 타일 4개는 launchpage.html에 있다.",
+  "services": {
+    "LaunchPage": {
+      "adapter": {
+        "config": {
+          "catalogs": [],
+          "groups": []
+        }
+      }
+    },
+    "NavTargetResolution": {
+      "config": {
+        "enableClientSideTargetResolution": true
+      }
+    },
+    "ClientSideTargetResolution": {
+      "adapter": {
+        "config": {
+          "inbounds": {}
+        }
+      }
+    }
+  }
+}
