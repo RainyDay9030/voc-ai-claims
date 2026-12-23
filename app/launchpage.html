@@ -83,6 +83,13 @@
   <script>
     sap.ui.require(['sap/ui/core/Core'], function (Core) {
       Core.ready().then(function () {
+        // UI5는 기본 그룹의 제목을 항상 "My Home"으로 바꾼다.
+        // 그래서 보이지 않는 빈 그룹을 기본 그룹으로 두고, 우리 타일 그룹에는 한국어 제목을 붙인다.
+        var services = window['sap-ushell-config'].services
+        var groups = (services.FlpLaunchPage || services.LaunchPage).adapter.config.groups
+        groups[0].title = 'VOC AI 클레임'
+        groups.push({ id: 'hidden_default_group', title: '', isDefaultGroup: true, isVisible: false, tiles: [] })
+
         sap.ushell.Container.createRenderer('fiori2', true).then(function (renderer) {
           renderer.placeAt('content')
         })

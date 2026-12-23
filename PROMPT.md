@@ -2,7 +2,7 @@
 
 너는 SAP BTP 및 SAP CAP(Cloud Application Programming Model) 시니어 아키텍트야.
 'AI 기반 고객 클레임(VOC) 자동 분류 및 대응 앱'을 독립형 사이드 프로젝트로 만든다.
-로컬(SQLite)에서 바로 실행·테스트할 수 있으면서, 나중에 SAP BTP(HANA Cloud, SAP AI Core, XSUAA)로 배포할 수 있는 표준 CAP 구조로 만든다.
+로컬(SQLite)에서 바로 실행·테스트할 수 있게 만든다. BTP 배포는 이번 범위에 없지만, SAP BTP(HANA Cloud, SAP AI Core, XSUAA)로 옮길 수 있는 표준 CAP 구조를 지킨다.
 
 나는 SAP/CAP을 공부 중인 취업 준비생이야. 각 단계가 끝날 때마다 무엇을, 왜 그렇게 만들었는지 쉽게 요약해줘.
 
@@ -281,7 +281,7 @@ New ──AI 생성──▶ Drafted ──승인──▶ Approved (최종, 잠
   - UI5는 CDN에서 불러오고, 빌드 도구(UI5 Tooling, Fiori tools 생성기) 없이 `cds watch`가 `app/` 폴더를 그대로 제공하게 한다.
   - 로컬에서는 역할과 상관없이 타일 4개를 모두 보여주고, 권한은 서버(@restrict)가 확인한다.
 - Urgencies, ClaimStatuses, ActiveDepartments는 앱을 만들지 않는다 (드롭다운·이름·색상용 데이터).
-- BTP 배포용 파일(mta.yaml, xs-app.json, HTML5 Application Repository 설정)과 Work Zone 등록은 만들지 않는다. README의 향후 배포 계획에 적는다.
+- BTP 배포용 파일(mta.yaml, xs-app.json, HTML5 Application Repository 설정)과 Work Zone 등록은 만들지 않는다. README의 '프로젝트 범위와 BTP 이전'에 적는다.
 
 ---
 
@@ -315,7 +315,7 @@ New ──AI 생성──▶ Drafted ──승인──▶ Approved (최종, 잠
 **Phase 5 — 앱·런치패드 + 문서화 + 검증**
 - `app/` 아래에 앱 4개와 `app/launchpage.html`을 만든다 (4장 '앱과 로컬 런치패드'). 서버를 띄워 런치패드에서 타일 4개로 각 화면에 들어가지는지 확인한다.
 - `.env.example` (AI_MODE, OPENAI_API_KEY, OPENAI_MODEL, OPENAI_EMBEDDING_MODEL), `.gitignore`(`.env`와 `.env.*` 제외, `.env.example`은 포함), `README.md`를 만든다.
-- README 내용: 프로젝트 소개, 아키텍처 요약, 하드코딩 대신 코드 테이블로 관리한 설계 이유, 실행 방법(`cds watch` 후 `http://localhost:4004/launchpage.html`), API 키 설정, 로컬 로그인 계정, 테스트 방법, 향후 BTP 배포 계획(HANA Cloud에서는 벡터 전용 타입 `cds.Vector` 사용 가능, AI Core 교체 지점, XSUAA).
+- README 내용: 프로젝트 소개, 아키텍처 요약, 하드코딩 대신 코드 테이블로 관리한 설계 이유, 실행 방법(`cds watch` 후 `http://localhost:4004/launchpage.html`), API 키 설정, 로컬 로그인 계정, 테스트 방법, 프로젝트 범위(로컬·mock 모드 기준으로 마무리, BTP 배포와 실제 OpenAI 키 확인은 하지 않음)와 BTP로 옮길 때 바꿀 곳(HANA Cloud에서는 벡터 전용 타입 `cds.Vector` 사용 가능, AI Core 교체 지점, XSUAA).
 - README의 개인정보 마스킹 항목:
   - 규칙을 테이블로 관리하고, 실패하면 AI를 호출하지 않게 한 설계 이유
   - 정규식 마스킹의 한계: 성을 뺀 이름, 문맥 단어 없는 계좌번호, 풀어 쓴 주소는 못 잡는다.
